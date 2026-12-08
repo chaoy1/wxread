@@ -67,3 +67,41 @@ jobs:
       actions: write
     steps:
       - uses: liskin/gh-workflow-keepalive@v1.2.1
+
+  # GitHub 会在公开仓库连续 60 天没有新提交/PR/issue 活动时自动停用定时任务，
+  # 而 Actions 自己跑不算活动。这个 job 每 45 天往默认分支提交一个时间戳文件，
+  # 让仓库始终有"活动"，避免定时任务再次被静默停用。
+  keepalive-commit:
+    name: Keepalive Commit
+    if: ${{ always() }}
+    needs: deploy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Refresh repository activity every 45 days
+        run: |
+          set -euo pipefail
+          FILE=".github/keepalive.txt"
+          NOW=$(date -u +%s)
+          if [ -f "$FILE" ]; then
+            LAST=$(tr -d '[:space:]' < "$FILE")
+            LAST_TS=$(date -u -d "$LAST" +%s 2>/dev/null || echo 0)
+            DAYS=$(( (NOW - LAST_TS) / 86400 ))
+          else
+            DAYS=999
+          fi
+          echo "days since last keepalive commit: $DAYS"
+          if [ "$DAYS" -lt 45 ]; then
+            echo "keepalive is fresh, nothing to do"
+            exit 0
+          fi
+          date -u +"%Y-%m-%dT%H:%M:%SZ" > "$FILE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$FILE"
+          git commit -m "chore(keepalive): refresh repository activity [skip ci]"
+          git push
